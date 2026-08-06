@@ -25,8 +25,8 @@ llm = ChatGroq(
     api_key=os.environ.get("GROQ_API_KEY"))
 embeddings = HuggingFaceEmbeddings(model_name="all-MiniLM-L6-v2")
 splitter = RecursiveCharacterTextSplitter(
-    chunk_size=1500,
-    chunk_overlap=200
+    chunk_size=800,
+    chunk_overlap=100
 )
 
 def fetch(state:AgentState) -> AgentState:
@@ -56,8 +56,12 @@ def embed_and_save(state:AgentState) -> AgentState:
 def summarize(state:AgentState) -> AgentState:
     print("Asking Groq......")
     contents = []
-    for chunk in state["chunks"][:5]:
+    total_chars = 0
+    for chunk in state["chunks"][:3]:
+        if total_chars + len(chunk.page_content) > 3000:  # hard limit
+            break
         contents.append(chunk.page_content)
+        total_chars += len(chunk.page_content)
     gist = "\n\n".join(contents)
     response = llm.invoke([
     SystemMessage(content="You are an intelligent article summariser. Answer based only on the article content provided."),
@@ -86,11 +90,10 @@ def build_graph():
 
     return graph.compile()
 
+pipeline = build_graph()
+
 if __name__ == "__main__":
     url = input("Paste article URL: ")
-
-    pipeline = build_graph()
     result = pipeline.invoke({"url": url})
-
     print("\n" + "=" * 50)
     print(result["summary"])
