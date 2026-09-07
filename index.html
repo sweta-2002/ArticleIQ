@@ -39,7 +39,6 @@
             padding: 40px 20px;
         }
 
-        /* ── URL SECTION ── */
         .section {
             margin-bottom: 40px;
         }
@@ -101,7 +100,6 @@
             cursor: not-allowed;
         }
 
-        /* ── RESULT BOX ── */
         .result-box {
             margin-top: 16px;
             padding: 20px;
@@ -110,7 +108,6 @@
             border-radius: 8px;
             font-size: 14px;
             line-height: 1.7;
-            white-space: pre-wrap;
             display: none;
         }
 
@@ -118,7 +115,45 @@
             display: block;
         }
 
-        /* ── CHAT SECTION ── */
+        .result-box table {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 12px 0;
+            font-size: 13px;
+        }
+
+        .result-box td {
+            padding: 8px 12px;
+            border: 1px solid #2a2a2a;
+            vertical-align: top;
+            line-height: 1.5;
+        }
+
+        .result-box tr:first-child td {
+            background: #222;
+            font-weight: 600;
+            color: #fff;
+        }
+
+        .result-box tr:hover td {
+            background: #1e1e1e;
+        }
+
+        .result-box h1, .result-box h2, .result-box h3 {
+            color: #fff;
+            margin: 16px 0 8px;
+        }
+
+        .result-box ul {
+            padding-left: 20px;
+            margin: 8px 0;
+        }
+
+        .result-box li {
+            margin-bottom: 4px;
+            line-height: 1.6;
+        }
+
         .chat-messages {
             display: flex;
             flex-direction: column;
@@ -170,7 +205,6 @@
 
 <div class="container">
 
-    <!-- URL SECTION -->
     <div class="section">
         <h2>Summarise Article</h2>
         <div class="input-row">
@@ -182,7 +216,6 @@
 
     <div class="divider"></div>
 
-    <!-- CHAT SECTION -->
     <div class="section">
         <h2>Chat with Saved Articles</h2>
         <div class="chat-messages" id="chatMessages"></div>
@@ -195,7 +228,26 @@
 </div>
 
 <script>
-    // ── SUMMARISE ──────────────────────────────
+    let currentArticleId = "";
+
+    function formatMarkdown(text) {
+        return text
+            .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
+            .replace(/\|(.+)\|/g, (match, content) => {
+                if (match.includes('---')) return '';
+                const cells = content.split('|').map(c => c.trim());
+                return '<tr>' + cells.map(c => `<td>${c}</td>`).join('') + '</tr>';
+            })
+            .replace(/(<tr>[\s\S]*?<\/tr>)+/g, match => `<table>${match}</table>`)
+            .replace(/^### (.*$)/gm, '<h3>$1</h3>')
+            .replace(/^## (.*$)/gm, '<h2>$1</h2>')
+            .replace(/^# (.*$)/gm, '<h1>$1</h1>')
+            .replace(/^\* (.*$)/gm, '<li>$1</li>')
+            .replace(/^- (.*$)/gm, '<li>$1</li>')
+            .replace(/(<li>[\s\S]*?<\/li>)+/g, match => `<ul>${match}</ul>`)
+            .replace(/\n/g, '<br>');
+    }
+
     async function summarizeArticle() {
         const url = document.getElementById("urlInput").value.trim();
         if (!url) return;
@@ -203,13 +255,11 @@
         const btn = document.getElementById("summarizeBtn");
         const resultBox = document.getElementById("summaryResult");
 
-        // Show loading state
         btn.disabled = true;
         btn.textContent = "Summarising...";
         resultBox.classList.remove("visible");
 
         try {
-            // Send URL to FastAPI
             const response = await fetch("http://localhost:8000/summarize", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
@@ -218,59 +268,72 @@
 
             const data = await response.json();
 
-            // Show the summary
-            resultBox.innerHTML = data.summary
-            .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
-            .replace(/\n/g, '<br>');
+            if (data.error) {
+                resultBox.textContent = "Error: " + data.error;
+                resultBox.classList.add("visible");
+                btn.disabled = false;
+                btn.textContent = "Summarise";
+                return;
+            }
+
+            currentArticleId = data.article_id;
+            resultBox.innerHTML = formatMarkdown(data.summary);
             resultBox.classList.add("visible");
 
         } catch (error) {
-            resultBox.textContent = "Something went wrong. Is the server running?";
+            resultBox.textContent = "Could not reach the server. Is it running?";
             resultBox.classList.add("visible");
         }
 
-        // Reset button
         btn.disabled = false;
         btn.textContent = "Summarise";
     }
 
-    // ── CHAT ───────────────────────────────────
     async function sendChat() {
         const input = document.getElementById("chatInput");
         const question = input.value.trim();
         if (!question) return;
 
+        if (!currentArticleId) {
+            alert("Please summarise an article first before chatting.");
+            return;
+        }
+
         const chatMessages = document.getElementById("chatMessages");
         const btn = document.getElementById("chatBtn");
 
-        // Show user message
         chatMessages.innerHTML += `<div class="message user">${question}</div>`;
         input.value = "";
 
-        // Show loading
         chatMessages.innerHTML += `<div class="loading" id="loading">Thinking...</div>`;
         chatMessages.scrollTop = chatMessages.scrollHeight;
 
         btn.disabled = true;
 
         try {
-            // Send question to FastAPI
             const response = await fetch("http://localhost:8000/chat", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ question: question })
+                body: JSON.stringify({
+                    question: question,
+                    article_id: currentArticleId
+                })
             });
 
             const data = await response.json();
-
-            // Remove loading, show answer
             document.getElementById("loading").remove();
-            chatMessages.innerHTML += `<div class="message assistant">${data.answer}</div>`;
+
+            if (data.error) {
+                chatMessages.innerHTML += `<div class="message assistant">Error: ${data.error}</div>`;
+            } else {
+                chatMessages.innerHTML += `<div class="message assistant">${formatMarkdown(data.answer)}</div>`;
+            }
+
             chatMessages.scrollTop = chatMessages.scrollHeight;
 
         } catch (error) {
             document.getElementById("loading").remove();
-            chatMessages.innerHTML += `<div class="message assistant">Something went wrong. Is the server running?</div>`;
+            chatMessages.innerHTML += `<div class="message assistant">Could not reach the server. Is it running?</div>`;
         }
 
         btn.disabled = false;

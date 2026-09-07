@@ -7,12 +7,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from langchain_chroma import Chroma
-
-print("GROQ KEY:", os.environ.get("GROQ_API_KEY"))
-# ← import everything from main.py instead of rewriting it
-from main import pipeline, embeddings, llm
-
 from langchain_core.messages import SystemMessage, HumanMessage
+
+from main import pipeline, embeddings, llm
 
 app = FastAPI()
 
@@ -32,24 +29,49 @@ class URLRequest(BaseModel):
 
 class ChatRequest(BaseModel):
     question: str
+    article_id: str  
 
 @app.post("/summarize")
 def summarize_article(request: URLRequest):
-    result = pipeline.invoke({"url": request.url})
-    return {"summary": result["summary"]}
+    try:
+        result = pipeline.invoke({"url": request.url})
+
+        if result.get("error"):
+            return {"error": result["error"]}
+
+        return {
+            "summary": result["summary"],
+            "article_id": result["article_id"] 
+        }
+    except Exception as e:
+        return {"error": f"Something went wrong: {str(e)}"}
 
 @app.post("/chat")
 def chat(request: ChatRequest):
-    vectorstore = Chroma(
-        persist_directory="./articleiq_db",
-        embedding_function=embeddings
-    )
-    results = vectorstore.similarity_search(request.question, k=3)
-    context = "\n\n".join([r.page_content for r in results])
+    # FIX 3 — wrap in try/except
+    try:
+        vectorstore = Chroma(
+            persist_directory="./articleiq_db",
+            embedding_function=embeddings
+        )
 
-    response = llm.invoke([
-        SystemMessage(content="You are a helpful assistant. Answer based only on the context provided."),
-        HumanMessage(content=f"Context:\n\n{context}\n\nQuestion: {request.question}")
-    ])
+        results = vectorstore.similarity_search(
+            request.question,
+            k=3,
+            filter={"article_id": request.article_id}  
+        )
 
-    return {"answer": response.content}
+        if not results:
+            return {"answer": "No relevant content found for this question in the saved article."}
+
+        context = "\n\n".join([r.page_content for r in results])
+
+        response = llm.invoke([
+            SystemMessage(content="You are a helpful assistant. Answer based only on the context provided."),
+            HumanMessage(content=f"Context:\n\n{context}\n\nQuestion: {request.question}")
+        ])
+
+        return {"answer": response.content}
+
+    except Exception as e:
+        return {"error": f"Chat failed: {str(e)}"}
